@@ -1,0 +1,28 @@
+# Local workspace and attachments (not part of the project)
+.freebuff/
+.cloud-attachments/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+
+# Secrets and local data
+.env
+.env.*
+!.env.example
+*.db
+*.sqlite3
+uploads/
+
+# OS and editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+.origin-ref/
