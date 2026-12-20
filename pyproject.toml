@@ -1,0 +1,18 @@
+[project]
+name = "hakken"
+version = "1.0.0"
+description = "Python-first resale intelligence application"
+requires-python = ">=3.13,<3.14"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["F", "I", "UP"]
