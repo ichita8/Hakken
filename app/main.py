@@ -47,7 +47,22 @@ def register_pages() -> None:
     settings_page.register()
 
 
+def _warn_about_production_config() -> None:
+    if settings.app_env != "production":
+        return
+    if settings.secret_key == "development-only-change-me":
+        logging.getLogger(__name__).warning(
+            "SECRET_KEY is still the development default. Set a long random value."
+        )
+    if settings.database_url.startswith("sqlite"):
+        logging.getLogger(__name__).warning(
+            "DATABASE_URL uses SQLite. Data is lost on hosts without a persistent disk. "
+            "Use PostgreSQL (for example ${{Postgres.DATABASE_URL}} on Railway)."
+        )
+
+
 if __name__ in {"__main__", "app.main"}:
+    _warn_about_production_config()
     initialize_database()
     register_pages()
     register_api()
