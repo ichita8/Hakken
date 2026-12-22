@@ -1,9 +1,9 @@
 """Analysis queries and user-scoped opportunity lists."""
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app.models import Analysis, User
+from app.models import Alert, Analysis, User
 
 
 def list_analyses(session: Session, user_id: int | None = None, limit: int = 100) -> list[Analysis]:
@@ -18,6 +18,8 @@ def get_analysis(session: Session, analysis_id: int) -> Analysis | None:
 
 
 def delete_analysis(session: Session, analysis: Analysis) -> None:
+    # Keep alerts readable after their report is deleted.
+    session.execute(update(Alert).where(Alert.analysis_id == analysis.id).values(analysis_id=None))
     session.delete(analysis)
     session.commit()
 
