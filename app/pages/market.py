@@ -10,6 +10,7 @@ from app.services.analysis_service import preferences_for_user
 from app.services.listing_pipeline import analyze_listing_id
 from app.services.marketplace.market_service import (
     import_listings,
+    import_url_listing,
     list_market_listings,
     market_overview,
     sync_demo_market,
@@ -107,6 +108,31 @@ def register() -> None:
                     ui.navigate.to("/market")
 
                 ui.button("Sync eBay", icon="sync", on_click=sync_ebay).props("outline")
+
+            with ui.row().classes("items-center gap-3 w-full"):
+                scrape_url = ui.input(
+                    "Add a listing from a URL (reads public page data: JSON-LD, Open Graph, HTML)"
+                ).classes("flex-1")
+
+                def add_from_url() -> None:
+                    target = (scrape_url.value or "").strip()
+                    if not target:
+                        ui.notify("Paste a listing URL.", type="warning")
+                        return
+                    try:
+                        with SessionLocal() as session:
+                            result = import_url_listing(session, target)
+                    except ValueError as exc:
+                        ui.notify(f"Could not read that listing: {exc}", type="negative")
+                        return
+                    ui.notify(
+                        f"Added from {result['marketplace']}: {result['title'][:60]} "
+                        f"({result['price']:.2f}).",
+                        type="positive",
+                    )
+                    ui.navigate.to("/market")
+
+                ui.button("Add from URL", icon="link", on_click=add_from_url).props("outline")
 
             import_box = ui.textarea(
                 "Import listings as JSON (list of objects with title, price, marketplace, category, condition, seller_name, url, sold_price, status)"
