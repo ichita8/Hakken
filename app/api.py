@@ -20,6 +20,7 @@ from app.services.listing_pipeline import analyze_active_listings
 from app.services.marketplace.connectors import DemoConnector
 from app.services.marketplace.market_service import (
     import_listings,
+    import_url_listing,
     list_market_listings,
     market_overview,
     sync_demo_market,
@@ -59,6 +60,10 @@ class AnalyzeRequest(BaseModel):
 
 class ListingsImportRequest(BaseModel):
     listings: list[dict[str, Any]]
+
+
+class ScrapeRequest(BaseModel):
+    url: str = Field(min_length=8)
 
 
 class CapitalRequest(BaseModel):
@@ -163,6 +168,13 @@ def register_api() -> None:
     @app.post("/api/market/import", dependencies=guard)
     def api_import(body: ListingsImportRequest, session: Session = Depends(_get_session)) -> dict:
         return import_listings(session, body.listings)
+
+    @app.post("/api/market/scrape", dependencies=guard)
+    def api_scrape(body: ScrapeRequest, session: Session = Depends(_get_session)) -> dict:
+        try:
+            return import_url_listing(session, body.url)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/market/analyze-active", dependencies=guard)
     def api_analyze_active(session: Session = Depends(_get_session)) -> list[dict]:
