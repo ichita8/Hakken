@@ -73,6 +73,31 @@ def _b64decode(text: str) -> bytes:
     return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
 
 
+def _sign(payload: str) -> str:
+    return hmac.new(settings.secret_key.encode(), payload.encode(), hashlib.sha256).hexdigest()
+
+
+def make_session_token(user_id: int, expires_seconds: int = 300) -> str:
+    """Short-lived token that hands a fresh login from the form to the cookie page."""
+    payload = _b64encode(
+        json.dumps({"uid": int(user_id), "exp": int(time.time()) + expires_seconds}).encode()
+    )
+    return f"{payload}.{_sign(payload)}"
+
+
+def verify_session_token(token: str) -> int | None:
+    try:
+        payload, signature = (token or "").split(".", 1)
+        if not hmac.compare_digest(signature, _sign(payload)):
+            return None
+        data = json.loads(_b64decode(payload))
+        if int(data.get("exp", 0)) < int(time.time()):
+            return None
+        return int(data["uid"])
+    except (ValueError, KeyError, TypeError, json.JSONDecodeError):
+        return None
+
+
 def make_reset_token(email: str, expires_seconds: int = 3600) -> str:
     payload = _b64encode(
         json.dumps({"email": email.lower(), "exp": int(time.time()) + expires_seconds}).encode()
