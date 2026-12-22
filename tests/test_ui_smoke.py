@@ -100,3 +100,17 @@ async def test_register_flow_and_authenticated_pages(user, app_pages) -> None:
     user.find("Run analysis").click()
     await user.should_see("What should I do?")
     await user.should_see("Exit plan (if you buy)")
+    # Navigation is grouped and History is available.
+    await user.should_see("OVERVIEW")
+    await user.should_see("MARKET")
+    await user.should_see("BUSINESS")
+
+    # Sign out, confirm the session is cleared, then sign in again.
+    user.find("Sign out").click()
+    await user.should_see("Create account")
+    await user.open("/dashboard")
+    await user.should_see("Welcome back")
+    user.find("Email").type("uitest@example.com")
+    user.find("Password").type("password123")
+    user.find("Sign in").click()
+    await user.should_see("Dashboard")
