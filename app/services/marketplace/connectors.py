@@ -15,6 +15,32 @@ EBAY_TOKEN_URL = "https://api.ebay.com/identity/v1/oauth2/token"
 EBAY_SEARCH_URL = "https://api.ebay.com/buy/browse/v1/item_summary/search"
 _token_cache: dict[str, tuple[str, float]] = {}
 
+EBAY_CONDITIONS = {
+    "new": "New / Sealed",
+    "brand new": "New / Sealed",
+    "open box": "Like New / Open Box",
+    "certified - refurbished": "Excellent",
+    "excellent - refurbished": "Excellent",
+    "very good - refurbished": "Excellent",
+    "good - refurbished": "Good / Used",
+    "refurbished": "Excellent",
+    "used": "Good / Used",
+    "pre-owned": "Good / Used",
+    "for parts or not working": "For Parts / Defective",
+    "parts or not working": "For Parts / Defective",
+    "damaged": "For Parts / Defective",
+}
+
+
+def _map_ebay_condition(raw: object) -> str:
+    text = str(raw or "").strip().lower()
+    if not text:
+        return "Unknown"
+    for key, mapped in EBAY_CONDITIONS.items():
+        if key in text:
+            return mapped
+    return text.title()[:80]
+
 
 class EBayConnector:
     """Fetches live listings from the eBay Browse API (needs eBay app keys)."""
@@ -84,18 +110,54 @@ class EBayConnector:
                     ).replace(tzinfo=None)
                 except ValueError:
                     listed_at = None
+            aspects = item.get("localizedAspects") or []
+            aspect_text = ", ".join(
+                f"{a.get('name')}: {a.get('value')}"
+                for a in aspects
+                if isinstance(a, dict) and a.get("name") and a.get("value")
+            )
+            description = str(item.get("shortDescription", "") or "")
+            if item.get("subtitle"):
+                description = f"{item['subtitle']}. {description}".strip()
+            if aspect_text:
+                description = f"{description}\nItem specifics: {aspect_text}".strip()
+            seller_name = str(seller.get("username", "") or "")
+            feedback_score = seller.get("feedbackScore")
+            feedback_pct = seller.get("feedbackPercentage")
+            seller_stats = None
+            if seller_name and (feedback_score is not None or feedback_pct is not None):
+                flags = []
+                try:
+                    if feedback_score is not None and int(feedback_score) < 10:
+                        flags.append("Seller has very few feedback ratings.")
+                    if feedback_pct is not None and float(feedback_pct) < 95:
+                        flags.append("Seller feedback score is below 95%.")
+                except (TypeError, ValueError):
+                    pass
+                seller_stats = {
+                    "transactions": int(float(feedback_score or 0)),
+                    "acceptance_rate": float(feedback_pct) if feedback_pct is not None else None,
+                    "suspicious_flags": flags,
+                }
             records.append(
                 ListingRecord(
                     marketplace="eBay",
                     external_id=str(item.get("itemId", "")),
                     title=str(item.get("title", "")).strip(),
                     price=float(price),
-                    description=str(item.get("shortDescription", "") or ""),
-                    url=str(item.get("itemWebUrl", "") or ""),
+                    description=description,
+                    url=str(item.get("itemWebUrl") or item.get("itemAffiliateWebUrl") or ""),
                     image_urls=[u for u in images if u][:6],
-                    category=str(item.get("categoryPath", "") or "Other").split("|")[-1],
-                    condition=str(item.get("condition", "Unknown") or "Unknown"),
-                    seller_name=str(seller.get("username", "") or ""),
+                    category=str(
+                        item.get("categoryPath")
+                        or (item.get("leafCategories") or [{}])[0].get("categoryName")
+                        or "Other"
+                    )
+                    .split("|")[-1]
+                    .strip()
+                    or "Other",
+                    condition=_map_ebay_condition(item.get("condition")),
+                    seller_name=seller_name,
                     seller_external_id=str(seller.get("username", "") or ""),
                     location=", ".join(
                         str(location.get(k, ""))
@@ -104,6 +166,8 @@ class EBayConnector:
                     ),
                     shipping_cost=shipping,
                     listed_at=listed_at,
+                    seller_stats=seller_stats,
+                    engagement={"currency": (item.get("price") or {}).get("currency", "USD")},
                     source="ebay",
                 )
             )
