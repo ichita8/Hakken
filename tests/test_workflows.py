@@ -17,18 +17,22 @@ from app.services.arbitrage import find_arbitrage
 from app.services.auth_service import (
     authenticate,
     make_reset_token,
+    make_session_token,
     register_user,
     reset_password,
     update_preferences,
     verify_reset_token,
+    verify_session_token,
 )
 from app.services.exit_plan import build_exit_plan
 from app.services.learning import accuracy_report, record_outcome_for_sale
 from app.services.listing_pipeline import analyze_listing_record
 from app.services.marketplace.market_service import (
     import_listings,
+    import_url_listing,
     list_market_listings,
     market_overview,
+    sync_connector,
     sync_demo_market,
 )
 from app.services.portfolio_service import (
@@ -115,7 +119,7 @@ def test_import_listings_generates_ids_and_validates(session) -> None:
             {"title": "Bad row without price", "marketplace": "eBay"},
         ],
     )
-    assert result == {"fetched": 1, "created": 1, "updated": 0}
+    assert result == {"fetched": 1, "created": 1, "updated": 0, "snapshots": 1}
     listing = list_market_listings(session)[0]
     assert listing.title == "Nikon FM2 Film Camera"
     assert listing.external_id
@@ -336,3 +340,142 @@ def test_opportunity_rows_for_capital_allocation(session) -> None:
     assert rows[0]["decision"] in {"BUY", "NEGOTIATE"}
     all_rows = session.scalars(select(Analysis)).all()
     assert len(all_rows) == 2
+
+
+def test_session_token_hands_login_to_cookie_page(session) -> None:
+    user = register_user(session, "cookie@example.com", "password123")
+    token = make_session_token(user.id)
+    assert verify_session_token(token) == user.id
+    assert verify_session_token(token + "tampered") is None
+    assert verify_session_token("") is None
+    assert verify_session_token("garbage") is None
+    expired = make_session_token(user.id, expires_seconds=-10)
+    assert verify_session_token(expired) is None
+
+
+def test_import_listings_creates_trend_snapshots_over_time(session) -> None:
+    first = import_listings(
+        session,
+        [
+            {
+                "title": "Nikon FM2 camera",
+                "price": 200,
+                "marketplace": "Mercari",
+                "category": "Cameras",
+                "external_id": "fm2-1",
+            }
+        ],
+    )
+    assert first["snapshots"] == 1
+    snapshot = session.scalars(select(MarketSnapshot)).one()
+    assert snapshot.product_key == "camera-fm2-nikon"
+    assert snapshot.price == 200
+    # The same sync again does not add a snapshot within 6 hours.
+    again = import_listings(
+        session,
+        [
+            {
+                "title": "Nikon FM2 camera",
+                "price": 200,
+                "marketplace": "Mercari",
+                "category": "Cameras",
+                "external_id": "fm2-1",
+            }
+        ],
+    )
+    assert again["snapshots"] == 0
+    # Move the old snapshot back in time, then sync a higher price.
+    snapshot.observed_at = datetime.now() - timedelta(days=20)
+    session.commit()
+    import_listings(
+        session,
+        [
+            {
+                "title": "Nikon FM2 camera",
+                "price": 230,
+                "marketplace": "Mercari",
+                "category": "Cameras",
+                "external_id": "fm2-1",
+            }
+        ],
+    )
+    trend = product_trend(session, "Nikon FM2 camera")
+    assert trend["found"] is True
+    assert trend["first_price"] == 200
+    assert trend["latest_price"] == 230
+    assert trend["price_change_pct"] == pytest.approx(15.0, abs=0.1)
+    assert trend["direction"] == "rising"
+    categories = {row["category"]: row for row in category_trends(session)}
+    assert categories["Cameras"]["direction"] == "rising"
+
+
+def test_connector_sync_records_snapshot_for_scraped_listings(session) -> None:
+    from app.services.marketplace.base import ListingRecord
+
+    class FakeConnector:
+        name = "fake"
+
+        def fetch(self, query=None, limit=50):
+            return [
+                ListingRecord(
+                    marketplace="Reverb",
+                    external_id="g1",
+                    title="Fender Stratocaster electric guitar",
+                    price=1200,
+                    category="Guitars",
+                    source="scrape",
+                )
+            ]
+
+    result = sync_connector(session, FakeConnector())
+    assert result["created"] == 1
+    assert result["snapshots"] == 1
+    snapshot = session.scalars(select(MarketSnapshot)).one()
+    assert snapshot.product_key == "electric-fender-guitar-stratocaster"
+    assert snapshot.price == 1200
+    assert snapshot.supply_count == 1
+
+
+def test_import_url_listing_stores_scraped_record(session, monkeypatch) -> None:
+    from app.services.marketplace.base import ListingRecord
+
+    monkeypatch.setattr(
+        "app.services.marketplace.scraper.scrape_listing",
+        lambda url: ListingRecord(
+            marketplace="Etsy",
+            external_id="etsy-1",
+            title="Handmade leather tool roll",
+            price=48.0,
+            category="Tools",
+            url=url,
+            source="scrape",
+        ),
+    )
+    result = import_url_listing(session, "https://www.etsy.com/listing/123")
+    assert result["created"] is True
+    assert result["marketplace"] == "Etsy"
+    assert result["price"] == 48.0
+    listing = list_market_listings(session)[0]
+    assert listing.marketplace == "Etsy"
+    assert listing.source == "scrape"
+
+
+def test_delete_analysis_keeps_alerts(session) -> None:
+    from app.services.analysis_service import delete_analysis
+
+    user = register_user(session, "delete@example.com", "password123")
+    analysis = run_analysis(
+        session,
+        ListingInput(
+            title="Sony WH-1000XM5 Wireless Headphones",
+            asking_price=95,
+            marketplace="eBay",
+            category="Electronics",
+            condition="Excellent",
+            description="Headphones with case.",
+            expected_resale_value=275,
+            user_id=user.id,
+        ),
+    )
+    delete_analysis(session, analysis)
+    assert session.get(Analysis, analysis.id) is None
